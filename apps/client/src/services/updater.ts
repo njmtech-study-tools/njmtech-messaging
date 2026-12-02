@@ -1,8 +1,10 @@
 import { App } from "@capacitor/app";
 import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import { Preferences } from "@capacitor/preferences";
 import { platform } from "../config";
 
 const REPO = "njmtech-study-tools/njmtech-messaging";
+const DISMISSED_KEY = "update.dismissed";
 
 interface Progress {
   loaded: number;
@@ -69,6 +71,19 @@ export const takePendingUpdate = () => {
   pendingUpdate = null;
   return u;
 };
+
+/**
+ * The version the user chose to skip from the launch prompt (device-local).
+ * Only the launch auto-check honours this; a manual "Check for updates" ignores it.
+ */
+export async function dismissedVersion(): Promise<string> {
+  const { value } = await Preferences.get({ key: DISMISSED_KEY });
+  return value ?? "";
+}
+
+export async function dismissUpdate(version: string): Promise<void> {
+  await Preferences.set({ key: DISMISSED_KEY, value: version });
+}
 
 /** Returns update info when a newer release exists, otherwise null. */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {

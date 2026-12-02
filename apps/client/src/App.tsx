@@ -13,7 +13,7 @@ import { clearAll, loadIdentity, loadPrefs, savePrefs, type Identity, type Prefs
 import { enablePush } from "./services/push";
 import { notifyLocal } from "./services/notify";
 import { checkInbox, replaceInbox } from "./services/inbox";
-import { checkForUpdate, setPendingUpdate, updatesSupported } from "./services/updater";
+import { checkForUpdate, dismissedVersion, dismissUpdate, setPendingUpdate, updatesSupported } from "./services/updater";
 import { SessionContext, type Session } from "./session";
 import { navigate, setNavigator } from "./nav";
 import Onboarding from "./pages/Onboarding";
@@ -204,8 +204,11 @@ function UpdateGuard() {
     let cancelled = false;
     const t = setTimeout(() => {
       void checkForUpdate()
-        .then((info) => {
+        .then(async (info) => {
           if (cancelled || !info) return;
+          // Respect a version the user already chose to skip from this prompt.
+          if ((await dismissedVersion()) === info.version) return;
+          if (cancelled) return;
           setPendingUpdate(info);
           void presentToast({
             message: `Ephemeral ${info.version} is available.`,
@@ -213,7 +216,7 @@ function UpdateGuard() {
             position: "top",
             buttons: [
               { text: "Update", handler: () => navigate("/settings") },
-              { text: "Later", role: "cancel" },
+              { text: "Later", role: "cancel", handler: () => void dismissUpdate(info.version) },
             ],
           });
         })
