@@ -9,6 +9,10 @@ import { recoveryKit } from "../services/auth";
 import { checkInbox, replaceInbox } from "../services/inbox";
 import { disablePush, enablePush, sendTestPush } from "../services/push";
 import type { Identity } from "../services/storage";
+import {
+  checkForUpdate, currentVersion, ensureInstallAllowed, installUpdate, takePendingUpdate, updatesSupported,
+  type UpdateInfo,
+} from "../services/updater";
 import { useSession } from "../session";
 import { shortTime, TIMER_OPTIONS } from "../util";
 
@@ -36,6 +40,8 @@ export default function Settings() {
   const [showKit, setShowKit] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [linkCode, setLinkCode] = useState<{ code: string; until: number } | null>(null);
+  const [appVersion, setAppVersion] = useState("");
+  const [updatePct, setUpdatePct] = useState<number | null>(null);
   const linkWatch = useRef<AbortController | null>(null);
   const [alert] = useIonAlert();
   const [toast] = useIonToast();
@@ -47,6 +53,7 @@ export default function Settings() {
   const loadDevices = () => api<{ devices: DeviceRow[] }>("/devices").then((r) => setDevices(r.devices)).catch(() => {});
   useEffect(() => {
     void loadDevices();
+    if (updatesSupported()) void currentVersion().then(setAppVersion).catch(() => {});
     const off = messenger.onIdentity((id) => setIdentity({ ...id, keys: { ...id.keys } }));
     return () => {
       off();
@@ -185,6 +192,49 @@ export default function Settings() {
         { text: "Delete forever", role: "destructive", handler: () => void api("/me", { method: "DELETE" }).then(() => signOut()) },
       ],
     });
+
+  const runUpdate = (info: UpdateInfo) =>
+    task("update", async () => {
+      if (!(await ensureInstallAllowed())) {
+        void toast({
+          message: "Allow Ephemeral to install apps in the screen that just opened, then tap Install again.",
+          duration: 6000,
+        });
+        return;
+      }
+      setUpdatePct(0);
+      try {
+        await installUpdate(info.url, setUpdatePct);
+      } finally {
+        setUpdatePct(null);
+      }
+    });
+
+  const promptInstall = (info: UpdateInfo) => {
+    const notes = info.notes.trim().slice(0, 400);
+    return alert({
+      header: `Update to ${info.version}`,
+      message: notes || `Version ${info.version} is available. You're on ${info.current}.`,
+      buttons: ["Later", { text: "Install", handler: () => void runUpdate(info) }],
+    });
+  };
+
+  const checkUpdates = () =>
+    task("update", async () => {
+      const info = await checkForUpdate();
+      if (!info) {
+        void toast({ message: `You're on the latest version (${appVersion}).`, duration: 2500 });
+        return;
+      }
+      await promptInstall(info);
+    });
+
+  // Arriving from the launch update prompt: open the install dialog straight away.
+  useEffect(() => {
+    const pending = takePendingUpdate();
+    if (pending) void promptInstall(pending);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const spin = (name: string, label: string) => (busy === name ? <IonSpinner name="dots" /> : label);
 
@@ -327,6 +377,24 @@ export default function Settings() {
               </IonItem>
             )}
           </IonList>
+
+          {updatesSupported() && (
+            <IonList inset>
+              <IonListHeader>App</IonListHeader>
+              <IonItem>
+                <IonLabel className="ion-text-wrap">
+                  Version
+                  <p>
+                    {appVersion || "…"}
+                    {updatePct !== null && ` · downloading ${updatePct}%`}
+                  </p>
+                </IonLabel>
+                <IonButton slot="end" fill="clear" disabled={!!busy} onClick={checkUpdates}>
+                  {spin("update", updatePct !== null ? "Installing" : "Check for updates")}
+                </IonButton>
+              </IonItem>
+            </IonList>
+          )}
 
           <IonList inset>
             <IonItem button onClick={logout}>

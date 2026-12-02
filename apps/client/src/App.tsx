@@ -13,6 +13,7 @@ import { clearAll, loadIdentity, loadPrefs, savePrefs, type Identity, type Prefs
 import { enablePush } from "./services/push";
 import { notifyLocal } from "./services/notify";
 import { checkInbox, replaceInbox } from "./services/inbox";
+import { checkForUpdate, setPendingUpdate, updatesSupported } from "./services/updater";
 import { SessionContext, type Session } from "./session";
 import { navigate, setNavigator } from "./nav";
 import Onboarding from "./pages/Onboarding";
@@ -141,6 +142,7 @@ function SignedIn(props: {
           <NavBridge />
           <IncomingAlerts />
           <InboxGuard />
+          <UpdateGuard />
           <IonRouterOutlet>
             <Route exact path="/chats" component={Chats} />
             <Route exact path="/chat/:peer" component={Chat} />
@@ -187,6 +189,41 @@ function IncomingAlerts() {
     });
     return () => void off();
   }, [messenger, presentToast]);
+  return null;
+}
+
+/**
+ * Once per launch (Android sideload only), check GitHub Releases for a newer APK.
+ * If one exists, offer it via a toast that routes to Settings, where the install
+ * flow (permission gating + download progress) lives.
+ */
+function UpdateGuard() {
+  const [presentToast] = useIonToast();
+  useEffect(() => {
+    if (!updatesSupported()) return;
+    let cancelled = false;
+    const t = setTimeout(() => {
+      void checkForUpdate()
+        .then((info) => {
+          if (cancelled || !info) return;
+          setPendingUpdate(info);
+          void presentToast({
+            message: `Ephemeral ${info.version} is available.`,
+            duration: 8000,
+            position: "top",
+            buttons: [
+              { text: "Update", handler: () => navigate("/settings") },
+              { text: "Later", role: "cancel" },
+            ],
+          });
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [presentToast]);
   return null;
 }
 
